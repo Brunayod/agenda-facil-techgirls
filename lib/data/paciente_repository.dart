@@ -1,14 +1,12 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/paciente.dart';
-import 'supabase_config.dart';
 
 /// Repositório (singleton) dos dados do paciente com sessão ativa.
 ///
-/// É um [ChangeNotifier]: as telas reagem com `ListenableBuilder`. Cada
-/// alteração aparece na interface na hora e é gravada na tabela `pacientes`
-/// do Supabase. Se a gravação falhar, a alteração é desfeita e o erro é
-/// lançado (as telas mostram a mensagem com `mensagemDeErro`).
+/// Versão de demonstração: tudo fica EM MEMÓRIA (dados 100% fictícios, sem
+/// banco externo). É um [ChangeNotifier]: as telas reagem com
+/// `ListenableBuilder`. Ao recarregar a página, os dados voltam ao início.
 class PacienteRepository extends ChangeNotifier {
   PacienteRepository._();
 
@@ -27,19 +25,15 @@ class PacienteRepository extends ChangeNotifier {
     return atual;
   }
 
-  /// Carrega os dados do usuário autenticado. Lança se não houver sessão ou
-  /// se o paciente não existir (a política RLS só devolve a própria linha).
+  /// Define o paciente da sessão (chamado pela [SessaoRepository] no login).
+  void definir(Paciente paciente) {
+    _paciente = paciente;
+    notifyListeners();
+  }
+
+  /// Mantido por compatibilidade: os dados já estão em memória.
   Future<void> carregar() async {
-    final usuario = supabase.auth.currentUser;
-    if (usuario == null) throw StateError('Sem sessão ativa.');
-
-    final linha = await supabase
-        .from('pacientes')
-        .select()
-        .eq('id', usuario.id)
-        .single();
-
-    _paciente = _dePostgrest(linha);
+    if (_paciente == null) throw StateError('Sem sessão ativa.');
     notifyListeners();
   }
 
@@ -50,35 +44,11 @@ class PacienteRepository extends ChangeNotifier {
   }
 
   /// Substitui os dados editáveis (formulário "Editar dados" e preferências).
-  /// CPF, CNS e data de nascimento são imutáveis no banco.
+  /// CPF, CNS e data de nascimento devem permanecer os mesmos.
   Future<void> atualizar(Paciente novo) async {
-    final anterior = _paciente;
-    final usuario = supabase.auth.currentUser;
-    if (usuario == null) throw StateError('Sem sessão ativa.');
-
+    if (_paciente == null) throw StateError('Sem sessão ativa.');
     _paciente = novo;
     notifyListeners();
-
-    try {
-      await supabase.from('pacientes').update({
-        'nome': novo.nome,
-        'tipo_sanguineo':
-            novo.tipoSanguineo.isEmpty ? null : novo.tipoSanguineo,
-        'telefone': novo.telefone,
-        'email': novo.email,
-        'endereco': novo.endereco,
-        'unidade_referencia_id': novo.unidadeReferenciaId,
-        'alergias': novo.alergias,
-        'condicoes': novo.condicoes,
-        'lembretes_ativos': novo.lembretesAtivos,
-        'tamanho_texto': novo.tamanhoTexto.name,
-      }).eq('id', usuario.id);
-    } catch (erro) {
-      debugPrint('PacienteRepository: falha ao salvar ($erro)');
-      _paciente = anterior;
-      notifyListeners();
-      rethrow;
-    }
   }
 
   // ----- Alergias e condições -----
@@ -120,24 +90,6 @@ class PacienteRepository extends ChangeNotifier {
 
   Future<void> definirTamanhoTexto(TamanhoTexto tamanho) =>
       atualizar(paciente.copyWith(tamanhoTexto: tamanho));
-
-  static Paciente _dePostgrest(Map<String, dynamic> m) => Paciente(
-        nome: m['nome'] as String,
-        cns: m['cns'] as String,
-        cpf: m['cpf'] as String,
-        // Coluna `date` chega como "1998-05-14".
-        dataNascimento: DateTime.parse(m['data_nascimento'] as String),
-        tipoSanguineo: (m['tipo_sanguineo'] as String?) ?? '',
-        telefone: m['telefone'] as String,
-        email: m['email'] as String,
-        endereco: m['endereco'] as String,
-        unidadeReferenciaId: m['unidade_referencia_id'] as String,
-        alergias: List<String>.from(m['alergias'] as List? ?? const []),
-        condicoes: List<String>.from(m['condicoes'] as List? ?? const []),
-        lembretesAtivos: m['lembretes_ativos'] as bool? ?? true,
-        tamanhoTexto: TamanhoTexto.values
-            .byName(m['tamanho_texto'] as String? ?? 'normal'),
-      );
 
   static bool _contem(List<String> lista, String texto) {
     final alvo = texto.toLowerCase();

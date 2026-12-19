@@ -1,22 +1,34 @@
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/paciente.dart';
 import 'agendamento_repository.dart';
-import 'dados_demo.dart';
 import 'erros.dart';
+import 'mock_dados.dart';
 import 'paciente_repository.dart';
-import 'supabase_config.dart';
 
-/// Repositório (singleton) da sessão, apoiado no Supabase Auth.
+class _Conta {
+  _Conta(this.paciente, this.senha);
+
+  Paciente paciente;
+  String senha;
+}
+
+/// Repositório (singleton) da sessão.
 ///
-/// O Supabase guarda a senha (hash bcrypt) e mantém a sessão salva no
-/// aparelho. Ao entrar, carrega o paciente e os agendamentos da conta.
+/// Versão de demonstração: não há servidor nem banco. As contas ficam EM
+/// MEMÓRIA (dados 100% fictícios) e somem ao recarregar a página. Existe uma
+/// conta de demonstração pronta ([entrarComoDemo]) e é possível criar contas
+/// novas em [cadastrar] durante a sessão do navegador.
 /// Os métodos que podem falhar devolvem uma mensagem de erro (ou `null`).
 class SessaoRepository extends ChangeNotifier {
-  SessaoRepository._();
+  SessaoRepository._() {
+    _contas[MockDados.cpf] = _Conta(MockDados.pacienteDemo(), MockDados.senha);
+  }
 
   static final SessaoRepository instance = SessaoRepository._();
+
+  /// Contas por CPF.
+  final Map<String, _Conta> _contas = {};
 
   bool _logado = false;
 
@@ -27,127 +39,55 @@ class SessaoRepository extends ChangeNotifier {
       ? PacienteRepository.instance.paciente.cpf
       : null;
 
-  /// Restaura a sessão salva pelo Supabase (se houver) e passa a ouvir
-  /// mudanças de autenticação. Chamar uma vez no `main`.
-  Future<void> inicializar() async {
-    supabase.auth.onAuthStateChange.listen((dados) {
-      if (dados.event == AuthChangeEvent.signedOut && _logado) _limpar();
-    });
-
-    if (supabase.auth.currentSession == null) return;
-    try {
-      await _carregarDados();
-    } catch (erro) {
-      debugPrint('SessaoRepository: não restaurou a sessão ($erro)');
-      await _encerrarLocalmente();
-    }
-  }
+  /// Não há sessão salva para restaurar. Mantido para o `main`.
+  Future<void> inicializar() async {}
 
   /// Entra com CPF (11 dígitos) ou CNS (15 dígitos) e senha.
-  ///
-  /// O Supabase autentica por e-mail: a função `email_de_login` descobre o
-  /// e-mail da conta a partir do CPF/CNS.
   Future<String?> entrar({
     required String identificador,
     required String senha,
   }) async {
     final digitos = identificador.replaceAll(RegExp(r'\D'), '');
-    try {
-      final email = await supabase.rpc(
-        'email_de_login',
-        params: {'p_identificador': digitos},
-      ) as String?;
-      if (email == null) return 'CPF/CNS ou senha incorretos.';
-
-      return await _autenticar(email, senha);
-    } catch (erro) {
-      return mensagemDeErro(erro);
+    final conta = _buscar((p) => p.cpf == digitos || p.cns == digitos);
+    if (conta == null || conta.senha != senha) {
+      return 'CPF/CNS ou senha incorretos.';
     }
+    return _iniciar(conta);
   }
 
-  /// Cria a conta de um novo paciente e já entra com ela.
-  ///
-  /// Os dados vão em `data`; o trigger `criar_paciente_no_cadastro` cria a
-  /// linha em `pacientes`. (Requer "Confirm email" desligado no Supabase.)
+  /// Cria a conta (em memória) de um novo paciente e já entra com ela.
   Future<String?> cadastrar({
     required Paciente paciente,
     required String senha,
   }) async {
-    try {
-      // Avisos amigáveis antes de tentar (o banco também garante a unicidade).
-      if (await _existeConta(paciente.cpf)) {
-        return 'Já existe uma conta com este CPF.';
-      }
-      if (await _existeConta(paciente.cns)) {
-        return 'Já existe uma conta com este CNS.';
-      }
-
-      final resposta = await supabase.auth.signUp(
-        email: paciente.email,
-        password: senha,
-        data: {
-          'nome': paciente.nome,
-          'cpf': paciente.cpf,
-          'cns': paciente.cns,
-          'data_nascimento': _dataIso(paciente.dataNascimento),
-          'tipo_sanguineo': paciente.tipoSanguineo,
-          'telefone': paciente.telefone,
-          'email': paciente.email,
-          'endereco': paciente.endereco,
-          'unidade_referencia_id': paciente.unidadeReferenciaId,
-          'alergias': paciente.alergias,
-          'condicoes': paciente.condicoes,
-        },
-      );
-
-      if (resposta.session == null) {
-        return 'Conta criada, mas é preciso confirmar o e-mail antes de '
-            'entrar. (Desligue "Confirm email" no Supabase para dispensar.)';
-      }
-
-      try {
-        await _carregarDados();
-      } catch (erro) {
-        await _encerrarLocalmente();
-        return mensagemDeErro(erro);
-      }
-      return null;
-    } catch (erro) {
-      return mensagemDeErro(erro);
+    if (_buscar((p) => p.cpf == paciente.cpf) != null) {
+      return 'Já existe uma conta com este CPF.';
     }
+    if (_buscar((p) => p.cns == paciente.cns) != null) {
+      return 'Já existe uma conta com este CNS.';
+    }
+    if (_buscar((p) => _mesmoEmail(p.email, paciente.email)) != null) {
+      return 'Já existe uma conta com este e-mail.';
+    }
+
+    final conta = _Conta(paciente, senha);
+    _contas[paciente.cpf] = conta;
+    return _iniciar(conta);
   }
 
-  /// Entra direto com a paciente de demonstração (criada no Supabase pela
-  /// seção 7 do SQL).
+  /// Entra direto com a paciente de demonstração (dados fictícios).
   Future<String?> entrarComoDemo() async {
-    try {
-      final erro = await _autenticar(DadosDemo.email, DadosDemo.senha);
-      if (erro == mensagemSemCadastro) {
-        return 'A conta de demonstração existe, mas está sem dados. Rode o '
-            'script agenda_facil_supabase_demo.sql (passo 2) no Supabase.';
-      }
-      return erro;
-    } catch (erro) {
-      final m = mensagemDeErro(erro);
-      if (m == 'CPF/CNS ou senha incorretos.') {
-        return 'Conta de demonstração não encontrada (ou senha alterada). '
-            'Recrie-a conforme o script agenda_facil_supabase_demo.sql.';
-      }
-      if (m == mensagemSemConexao) {
-        return '$m Se você estiver online, o projeto do Supabase pode estar '
-            'pausado (plano gratuito): abra o painel e clique em "Restore project".';
-      }
-      return m;
-    }
+    final conta = _contas[MockDados.cpf];
+    if (conta == null) return 'Conta de demonstração indisponível.';
+    return _iniciar(conta);
   }
 
-  /// Encerra a sessão. Os dados continuam salvos na nuvem.
+  /// Encerra a sessão. As alterações do perfil ficam guardadas em memória.
   Future<void> sair() async {
-    try {
-      await supabase.auth.signOut();
-    } catch (erro) {
-      debugPrint('SessaoRepository: falha ao sair no servidor ($erro)');
-      await _encerrarLocalmente();
+    final repo = PacienteRepository.instance;
+    if (repo.temPaciente) {
+      final atual = repo.paciente;
+      _contas[atual.cpf]?.paciente = atual;
     }
     _limpar();
   }
@@ -155,51 +95,48 @@ class SessaoRepository extends ChangeNotifier {
   /// Exclui a conta e todos os dados (direito de exclusão da LGPD).
   /// Devolve uma mensagem de erro, ou `null` se deu certo.
   Future<String?> excluirConta() async {
-    try {
-      await supabase.rpc('excluir_minha_conta');
-    } catch (erro) {
-      return mensagemDeErro(erro);
-    }
-    // O usuário já não existe: só limpa a sessão guardada no aparelho.
-    await _encerrarLocalmente();
+    final cpf = cpfAtivo;
+    if (cpf == null) return 'Sessão expirada. Entre de novo.';
+    _contas.remove(cpf);
+    AgendamentoRepository.instance.excluirDados(cpf);
     _limpar();
     return null;
   }
 
+  /// Usado pela recuperação de senha simulada. Não revela se o e-mail existe.
+  void redefinirSenhaPorEmail(String email, String novaSenha) {
+    final conta = _buscar((p) => _mesmoEmail(p.email, email));
+    if (conta == null) return;
+    if (conta.senha == novaSenha) {
+      throw const ErroApp('Escolha uma senha diferente da anterior.');
+    }
+    conta.senha = novaSenha;
+  }
+
   // ----- Internos -----
 
-  Future<String?> _autenticar(String email, String senha) async {
-    await supabase.auth.signInWithPassword(email: email, password: senha);
-    try {
-      await _carregarDados();
-    } catch (erro) {
-      await _encerrarLocalmente();
-      return mensagemDeErro(erro);
+  _Conta? _buscar(bool Function(Paciente p) criterio) {
+    for (final conta in _contas.values) {
+      if (criterio(conta.paciente)) return conta;
     }
     return null;
   }
 
-  Future<bool> _existeConta(String cpfOuCns) async {
-    final email = await supabase.rpc(
-      'email_de_login',
-      params: {'p_identificador': cpfOuCns},
-    );
-    return email != null;
-  }
+  static bool _mesmoEmail(String a, String b) =>
+      a.trim().toLowerCase() == b.trim().toLowerCase();
 
-  Future<void> _carregarDados() async {
-    await PacienteRepository.instance.carregar();
-    await AgendamentoRepository.instance.carregar();
+  Future<String?> _iniciar(_Conta conta) async {
+    try {
+      PacienteRepository.instance.definir(conta.paciente);
+      await AgendamentoRepository.instance.carregar();
+    } catch (erro) {
+      debugPrint('SessaoRepository: falha ao iniciar a sessão ($erro)');
+      PacienteRepository.instance.limpar();
+      return mensagemDeErro(erro);
+    }
     _logado = true;
     notifyListeners();
-  }
-
-  Future<void> _encerrarLocalmente() async {
-    try {
-      await supabase.auth.signOut(scope: SignOutScope.local);
-    } catch (erro) {
-      debugPrint('SessaoRepository: falha ao limpar sessão local ($erro)');
-    }
+    return null;
   }
 
   void _limpar() {
@@ -209,9 +146,4 @@ class SessaoRepository extends ChangeNotifier {
     PacienteRepository.instance.limpar();
     AgendamentoRepository.instance.limpar();
   }
-
-  static String _dataIso(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-'
-      '${d.month.toString().padLeft(2, '0')}-'
-      '${d.day.toString().padLeft(2, '0')}';
 }

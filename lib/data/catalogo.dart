@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/agendamento.dart';
 import '../models/profissional.dart';
 import '../models/unidade.dart';
-import 'supabase_config.dart';
+import 'ranking_ubs_service.dart';
 
 /// Serviço do catálogo (especialidade, exame, vacina ou tipo de receita).
 class ServicoCatalogo {
@@ -24,97 +24,111 @@ class ServicoCatalogo {
 
 /// Dados do catálogo (unidades, serviços, horários...).
 ///
-/// Na inicialização, [carregar] busca tudo do Supabase. Se não houver
-/// internet, o app continua com os dados de exemplo abaixo (só para
-/// visualização: sem o catálogo do servidor não é possível agendar).
+/// Todos os dados são 100% FICTÍCIOS e ficam no próprio app. O ranking de
+/// UBS (distância + lotação estimada) vem da AWS Lambda quando a URL foi
+/// informada no build (`--dart-define=API_UBS_URL=...`); sem ela, ou se a
+/// chamada falhar, o app segue com as distâncias de exemplo.
 abstract final class Catalogo {
-  /// `true` quando os dados vieram do Supabase.
+  /// Catálogo pronto para uso (dados locais).
   static bool carregado = false;
 
   static List<Unidade> unidades = _unidadesPadrao;
   static List<ServicoCatalogo> _servicos = const [];
 
-  /// Busca unidades, profissionais, serviços e horários no Supabase.
+  // ----- Ranking de UBS (AWS Lambda) -----
+
+  /// Localização FICTÍCIA do usuário usada na demonstração (centro de SP).
+  static const double latitudeUsuario = -23.5505;
+  static const double longitudeUsuario = -46.6333;
+
+  /// Último ranking recebido da Lambda (vazio se não foi possível obter).
+  static List<UbsRanking> ranking = const [];
+
+  /// `true` quando o ranking atual veio da Lambda.
+  static bool rankingDaLambda = false;
+
+  /// Lotação estimada (%) da unidade, se o ranking da Lambda estiver ativo.
+  static int? lotacaoDe(String unidadeId) {
+    for (final r in ranking) {
+      if (r.id == unidadeId) return r.lotacaoPct;
+    }
+    return null;
+  }
+
+  /// Texto pronto da lotação ("Lotação baixa (35%)"), ou `null` sem ranking.
+  static String? lotacaoTextoDe(String unidadeId) {
+    for (final r in ranking) {
+      if (r.id == unidadeId) return r.lotacaoTexto;
+    }
+    return null;
+  }
+
+  /// Consulta a Lambda e atualiza distâncias e ordem das unidades.
   /// Nunca lança: em caso de falha mantém os dados de exemplo.
-  static Future<void> carregar() async {
+  static Future<void> atualizarRanking({
+    double latitude = latitudeUsuario,
+    double longitude = longitudeUsuario,
+  }) async {
+    if (!RankingUbsService.configurado) {
+      rankingDaLambda = false;
+      return;
+    }
     try {
-      final linhasUnidades = await supabase
-          .from('unidades')
-          .select('*, unidade_tipos(tipo), profissionais(nome, especialidade)')
-          .order('distancia_km', ascending: true)
-          .order('id', referencedTable: 'profissionais', ascending: true);
-
-      final linhasServicos = await supabase
-          .from('servicos')
-          .select('id, tipo, nome, especialidade, orientacoes')
-          .order('id', ascending: true);
-
-      final linhasHorarios = await supabase
-          .from('horarios_padrao')
-          .select('hora')
-          .order('hora', ascending: true);
-
-      final novasUnidades = <Unidade>[
-        for (final u in linhasUnidades)
-          Unidade(
-            id: u['id'] as String,
-            nome: u['nome'] as String,
-            bairro: u['bairro'] as String,
-            endereco: u['endereco'] as String,
-            horarioFuncionamento: u['horario_funcionamento'] as String,
-            telefone: u['telefone'] as String,
-            distanciaKm: ((u['distancia_km'] as num?) ?? 0).toDouble(),
-            servicos: [
-              for (final t in (u['unidade_tipos'] as List))
-                TipoAtendimento.values.byName(t['tipo'] as String),
-            ],
-            profissionais: [
-              for (final p in (u['profissionais'] as List))
-                Profissional(
-                  nome: p['nome'] as String,
-                  especialidade: p['especialidade'] as String,
-                ),
-            ],
-          ),
+      final lista = await RankingUbsService.buscar(
+        latitude: latitude,
+        longitude: longitude,
+        limite: 10,
+        timeout: const Duration(seconds: 4),
+      );
+      if (lista.isEmpty) {
+        rankingDaLambda = false;
+        return;
+      }
+      final porId = {for (final r in lista) r.id: r};
+      unidades = [
+        for (final u in unidades)
+          porId.containsKey(u.id)
+              ? _comDistancia(u, porId[u.id]!.distanciaKm)
+              : u,
       ];
-
-      final novosServicos = <ServicoCatalogo>[
-        for (final s in linhasServicos)
-          ServicoCatalogo(
-            id: (s['id'] as num).toInt(),
-            tipo: TipoAtendimento.values.byName(s['tipo'] as String),
-            nome: s['nome'] as String,
-            especialidade: s['especialidade'] as String,
-            orientacoes: List<String>.from(s['orientacoes'] as List),
-          ),
-      ];
-
-      final novosHorarios = <TimeOfDay>[
-        for (final h in linhasHorarios)
-          // O Postgres devolve "08:00:00".
-          TimeOfDay(
-            hour: int.parse((h['hora'] as String).substring(0, 2)),
-            minute: int.parse((h['hora'] as String).substring(3, 5)),
-          ),
-      ];
-
-      if (novasUnidades.isEmpty || novosServicos.isEmpty) return;
-
-      unidades = novasUnidades;
-      _servicos = novosServicos;
-      if (novosHorarios.isNotEmpty) horarios = novosHorarios;
-      carregado = true;
+      ranking = lista;
+      rankingDaLambda = true;
     } catch (erro) {
-      debugPrint('Catalogo: usando dados de exemplo ($erro)');
+      rankingDaLambda = false;
+      debugPrint('Catalogo: ranking indisponível, usando exemplo ($erro)');
     }
   }
 
-  /// `id` do serviço no banco (necessário para criar o agendamento).
+  static Unidade _comDistancia(Unidade u, double distanciaKm) => Unidade(
+        id: u.id,
+        nome: u.nome,
+        bairro: u.bairro,
+        endereco: u.endereco,
+        horarioFuncionamento: u.horarioFuncionamento,
+        telefone: u.telefone,
+        distanciaKm: distanciaKm,
+        servicos: u.servicos,
+        profissionais: u.profissionais,
+      );
+
+  static int _posicaoNoRanking(String id) {
+    final i = ranking.indexWhere((r) => r.id == id);
+    return i < 0 ? 1 << 20 : i;
+  }
+
+  /// Prepara o catálogo (dados locais) e tenta obter o ranking da Lambda.
+  /// Nunca lança.
+  static Future<void> carregar() async {
+    carregado = true;
+    await atualizarRanking();
+  }
+
+  /// Identificador do serviço (simulado: não há banco). Sempre não nulo.
   static int? servicoId(TipoAtendimento tipo, String nome) {
     for (final s in _servicos) {
       if (s.tipo == tipo && s.nome == nome) return s.id;
     }
-    return null;
+    return (tipo.name + nome).hashCode & 0x7fffffff;
   }
 
   static ServicoCatalogo? _servico(TipoAtendimento tipo, String nome) {
@@ -298,7 +312,8 @@ abstract final class Catalogo {
   }
 
   /// Filtra por nome/bairro (ignora acentos e maiúsculas) e por tipo de
-  /// atendimento. O resultado vem ordenado pela distância.
+  /// atendimento. Com o ranking da Lambda ativo, a ordem é a do ranking
+  /// (distância + lotação); sem ele, a ordem é pela distância.
   static List<Unidade> buscarUnidades({
     String consulta = '',
     TipoAtendimento? tipo,
@@ -310,7 +325,11 @@ abstract final class Catalogo {
       return _normalizar(u.nome).contains(termo) ||
           _normalizar(u.bairro).contains(termo);
     }).toList()
-      ..sort((a, b) => a.distanciaKm.compareTo(b.distanciaKm));
+      ..sort(
+        (a, b) => rankingDaLambda
+            ? _posicaoNoRanking(a.id).compareTo(_posicaoNoRanking(b.id))
+            : a.distanciaKm.compareTo(b.distanciaKm),
+      );
     return lista;
   }
 
