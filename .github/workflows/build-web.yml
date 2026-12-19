@@ -19,7 +19,7 @@ jobs:
         run: flutter pub get
 
       - name: Gerar build web
-        run: flutter build web --release --dart-define=API_UBS_URL=SUA_URL_DA_LAMBDA_AQUI
+        run: flutter build web --release --dart-define=API_UBS_URL=https://fwkltncndhg7ifzhmg67dxwkta0hqmvs.lambda-url.us-east-1.on.aws/
 
 
       - name: Empacotar build/web
