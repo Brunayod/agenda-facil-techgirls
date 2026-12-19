@@ -19,7 +19,8 @@ jobs:
         run: flutter pub get
 
       - name: Gerar build web
-        run: flutter build web --release
+        run: flutter build web --release --dart-define=API_UBS_URL=SUA_URL_DA_LAMBDA_AQUI
+
 
       - name: Empacotar build/web
         uses: actions/upload-artifact@v4
