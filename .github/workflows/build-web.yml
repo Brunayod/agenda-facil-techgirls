@@ -1,0 +1,28 @@
+name: Build Flutter Web
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Instalar dependências
+        run: flutter pub get
+
+      - name: Gerar build web
+        run: flutter build web --release
+
+      - name: Empacotar build/web
+        uses: actions/upload-artifact@v4
+        with:
+          name: agenda-facil-web
+          path: build/web/
