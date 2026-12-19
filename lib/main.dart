@@ -5,7 +5,6 @@ import 'core/app_theme.dart';
 import 'data/catalogo.dart';
 import 'data/paciente_repository.dart';
 import 'data/sessao_repository.dart';
-import 'data/supabase_config.dart';
 import 'screens/app_raiz.dart';
 
 Future<void> main() async {
@@ -18,8 +17,6 @@ Future<void> main() async {
     ),
   );
 
-  // Conecta ao Supabase (a sessão do usuário é restaurada automaticamente).
-  await SupabaseConfig.inicializar();
 
   // Unidades, serviços e horários vêm do banco (com dados de exemplo se
   // estiver sem internet).
