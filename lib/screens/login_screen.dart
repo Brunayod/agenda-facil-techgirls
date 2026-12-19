@@ -7,13 +7,12 @@ import '../core/app_input.dart';
 import '../core/app_text.dart';
 import '../core/mascaras.dart';
 import '../core/validadores.dart';
-import '../data/dados_demo.dart';
 import '../data/sessao_repository.dart';
 import '../widgets/app_background.dart';
+import '../widgets/app_snack_bar.dart';
 import '../widgets/botao_app.dart';
 import '../widgets/campo_senha.dart';
 import 'cadastro_screen.dart';
-import '../widgets/app_snack_bar.dart';
 import 'recuperar_senha_screen.dart';
 
 /// Tela de login: CPF ou Cartão SUS (CNS) + senha.
@@ -80,19 +79,20 @@ class _LoginScreenState extends State<LoginScreen> {
       MaterialPageRoute(builder: (context) => const CadastroScreen()),
     );
   }
-  Future<void> _recuperarSenha() async {
-  final redefinida = await Navigator.of(context).push<bool>(
-    MaterialPageRoute(builder: (_) => const RecuperarSenhaScreen()),
-  );
-  if (!mounted || redefinida != true) return;
 
-  _senha.clear();
-  setState(() => _erro = null);
-  AppSnackBar.mostrar(
-    ScaffoldMessenger.of(context),
-    'Senha redefinida. Entre com sua nova senha.',
-  );
-}
+  Future<void> _recuperarSenha() async {
+    final redefinida = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const RecuperarSenhaScreen()),
+    );
+    if (!mounted || redefinida != true) return;
+
+    _senha.clear();
+    setState(() => _erro = null);
+    AppSnackBar.mostrar(
+      ScaffoldMessenger.of(context),
+      'Senha redefinida. Entre com sua nova senha.',
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -202,6 +202,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         carregando: _entrandoDemo,
                         onPressed: _ocupado ? null : _acessoRapido,
                       ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Para testar sem criar conta, toque em Acesso Rápido. '
+                        'Todos os dados são 100% fictícios.',
+                        textAlign: TextAlign.center,
+                        style: AppText.formAjuda,
+                      ),
                     ],
                   ),
                 ),
@@ -213,7 +220,6 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
-
 
 /// Faixa azul do topo com a marca do app e o logo do SUS.
 class _CabecalhoLogin extends StatelessWidget {

@@ -12,13 +12,16 @@ import '../widgets/app_background.dart';
 import '../widgets/app_header.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/botao_app.dart';
+import '../widgets/lotacao_ubs_tag.dart';
 import '../widgets/opcao_chip.dart';
+import '../widgets/resumo_pre_consulta_card.dart';
 import '../widgets/seletor_data_hora.dart';
 import '../widgets/tile_unidade.dart';
 import '../widgets/tipo_atendimento_icone.dart';
 
-/// Formulário de novo agendamento. Ao confirmar, fecha devolvendo o
-/// [Agendamento] criado (ou `null` se o usuário voltar sem confirmar).
+/// Formulário de novo agendamento. Ao confirmar, mostra o resumo
+/// pré-consulta e fecha devolvendo o [Agendamento] criado (ou `null` se o
+/// usuário voltar sem confirmar).
 ///
 /// Com [unidadeInicial] a UBS já vem selecionada e só aparecem os tipos de
 /// atendimento que ela oferece.
@@ -105,6 +108,15 @@ class _NovoAgendamentoScreenState extends State<NovoAgendamentoScreen> {
         unidade: unidade,
         dataHora: dataHora,
       );
+      if (!mounted) return;
+
+      // Cartão de resumo pré-consulta (reduz faltas: data, unidade e
+      // documentos para levar).
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ResumoDialog(agendamento: novo),
+      );
       navigator.pop(novo);
     } catch (erro) {
       AppSnackBar.mostrar(
@@ -176,18 +188,35 @@ class _NovoAgendamentoScreenState extends State<NovoAgendamentoScreen> {
                         numero: 3,
                         titulo: 'Unidade',
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (final unidade in Catalogo.unidades)
+                            if (Catalogo.rankingDaLambda)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
-                                child: TileUnidade(
-                                  unidade: unidade,
-                                  selecionada: _unidade == unidade,
-                                  motivoIndisponivel:
-                                      tipo != null && !unidade.oferece(tipo)
-                                          ? 'Não oferece ${tipo.rotulo}'
-                                          : null,
-                                  onTap: () => _selecionarUnidade(unidade),
+                                child: Text(
+                                  'Ordenadas por proximidade e lotação '
+                                  'estimada (localização fictícia).',
+                                  style: AppText.formAjuda,
+                                ),
+                              ),
+                            // buscarUnidades() já segue a ordem do ranking.
+                            for (final unidade in Catalogo.buscarUnidades())
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    TileUnidade(
+                                      unidade: unidade,
+                                      selecionada: _unidade?.id == unidade.id,
+                                      motivoIndisponivel:
+                                          tipo != null && !unidade.oferece(tipo)
+                                              ? 'Não oferece ${tipo.rotulo}'
+                                              : null,
+                                      onTap: () => _selecionarUnidade(unidade),
+                                    ),
+                                    LotacaoUbsTag(unidadeId: unidade.id),
+                                  ],
                                 ),
                               ),
                           ],
@@ -230,6 +259,67 @@ class _NovoAgendamentoScreenState extends State<NovoAgendamentoScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Diálogo exibido logo após o agendamento, com o resumo pré-consulta.
+class _ResumoDialog extends StatelessWidget {
+  const _ResumoDialog({required this.agendamento});
+
+  final Agendamento agendamento;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle, color: Colors.green),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Agendamento confirmado!',
+                        style: AppText.formSecao,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: Text(
+                'Protocolo: ${agendamento.protocolo}',
+                style: AppText.formAjuda,
+              ),
+            ),
+            ResumoPreConsultaCard(
+              dataHora: agendamento.dataHora,
+              unidadeNome: agendamento.unidade.nome,
+              endereco: agendamento.unidade.endereco,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: BotaoApp(
+                rotulo: 'Concluir',
+                icone: Icons.check,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

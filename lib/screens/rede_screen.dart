@@ -8,10 +8,12 @@ import '../models/tipo_atendimento.dart';
 import '../models/unidade.dart';
 import '../widgets/app_header.dart';
 import '../widgets/detalhes_unidade_sheet.dart';
+import '../widgets/lotacao_ubs_tag.dart';
 import '../widgets/opcao_chip.dart';
 import '../widgets/unidade_card.dart';
 
 /// Aba "Rede": unidades de saúde com busca e filtro por tipo de atendimento.
+/// Com o ranking da AWS Lambda ativo, a ordem combina distância e lotação.
 class RedeScreen extends StatefulWidget {
   const RedeScreen({
     super.key,
@@ -31,6 +33,15 @@ class RedeScreen extends StatefulWidget {
 class _RedeScreenState extends State<RedeScreen> {
   final TextEditingController _busca = TextEditingController();
   TipoAtendimento? _filtro;
+
+  @override
+  void initState() {
+    super.initState();
+    // Atualiza o ranking (lotação muda ao longo do dia). Nunca lança.
+    Catalogo.atualizarRanking().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
@@ -109,6 +120,14 @@ class _RedeScreenState extends State<RedeScreen> {
                     : '${unidades.length} unidades encontradas',
                 style: AppText.formAjuda,
               ),
+              if (Catalogo.rankingDaLambda) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Ordenadas por proximidade e lotação estimada '
+                  '(localização e lotação fictícias).',
+                  style: AppText.formAjuda,
+                ),
+              ],
               const SizedBox(height: 8),
               if (unidades.isEmpty)
                 const _SemResultados()
@@ -122,6 +141,7 @@ class _RedeScreenState extends State<RedeScreen> {
                       onAgendar: widget.onAgendar,
                     ),
                   ),
+                  LotacaoUbsTag(unidadeId: unidade.id),
                   const SizedBox(height: 12),
                 ],
             ],
