@@ -73,19 +73,26 @@ A localização do usuário na demonstração é **fictícia** (centro de São P
 
 Se a chamada à Lambda falhar (timeout, indisponibilidade da API ou do AWS Learner Lab), o app **continua funcionando** com as distâncias de exemplo, sem travar o fluxo de agendamento.
 
-## ⚙️ Como rodar e publicar
+## ⚙️ Como rodar o projeto
+
+**Pré-requisitos:** Flutter 3.19+ (Dart 3.3+) e um navegador.
 
 ```bash
 flutter pub get
-flutter run -d chrome --dart-define=API_UBS_URL=https://SUA-FUNCTION-URL
-
-# build para produção
-flutter build web --release --dart-define=API_UBS_URL=https://SUA-FUNCTION-URL
+flutter run -d chrome --dart-define=API_UBS_URL=<URL-da-Function-URL>
 ```
 
-Publique o conteúdo de `build/web` em `public_html` na HostGator. Se o app ficar em uma subpasta, adicione `--base-href /sua-pasta/`.
+A variável `API_UBS_URL` é opcional: sem ela, o app roda normalmente com as distâncias de exemplo.
 
-Na Lambda, ative a **Function URL** e configure o **CORS** com o domínio da hospedagem e o método `GET`. Sem `API_UBS_URL`, o app roda normalmente com as distâncias de exemplo.
+**Build de produção** (versão publicada na HostGator):
+
+```bash
+flutter build web --release --dart-define=API_UBS_URL=<URL-da-Function-URL>
+```
+
+O conteúdo de `build/web` é publicado em `public_html`.
+
+**Backend:** `backend/lambda_function.py` (Python 3.12), exposto por uma Lambda Function URL (método `GET`, com CORS liberado para o domínio da aplicação). Parâmetros: `lat`, `lon` e `limite`.
 
 ## 🔒 Privacidade, LGPD e aviso médico
 
